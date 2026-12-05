@@ -14,6 +14,11 @@ int xTaskCreate(void (*task)(void *), const char* name, unsigned short stackDept
     return 1; // pdTRUE
 }
 
+void vTaskDelete(void *taskHandle)
+{
+    (void)taskHandle;
+}
+
 void freertos_mock_reset(void)
 {
     task_created = false;

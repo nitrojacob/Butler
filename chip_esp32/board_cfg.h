@@ -93,14 +93,12 @@ esp_err_t boardCfg_wr_handler(uint32_t session_id, const uint8_t *inbuf, ssize_t
 
 
 /* TASK PRIORITIES */
-#define DS1307_TASK_PRIO      tskIDLE_PRIORITY+1
 #define TICK_TASK_PRIO        tskIDLE_PRIORITY+1
 #define LATE_INIT_TASK_PRIO   tskIDLE_PRIORITY+2
 
 
 
 /* STACK ALLOTMENT */
-#define DS1307_TASK_STACK_SIZE      2048
-#define TICK_TASK_STACK_SIZE        2304
+#define TICK_TASK_STACK_SIZE        2560
 #define LATE_INIT_TASK_STACK_SIZE   2048
 #endif /*__BOARD_CFG_H__*/

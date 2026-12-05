@@ -10,7 +10,7 @@
 #include <esp_log.h>
 
 #include <esp_netif.h>
-#include <lwip/apps/sntp.h>
+#include <esp_sntp.h>
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 #ifndef CONFIG_IDF_TARGET_ESP8266
@@ -68,6 +68,12 @@ static const char* reset_reason_to_string(esp_reset_reason_t reason)
     }
 }
 
+static void sntp_sync_cb(struct timeval *tv)
+{
+  (void)tv;
+  tmu_updateRTC();
+}
+
 static void lateInit(void * pvParameters)
 {
   /*time_t now;
@@ -80,6 +86,7 @@ static void lateInit(void * pvParameters)
 
   sntp_setoperatingmode(SNTP_OPMODE_POLL);
   sntp_setservername(0, ntpServer);
+  sntp_set_time_sync_notification_cb(sntp_sync_cb);
   sntp_init();
 
   /*do{
@@ -109,13 +116,6 @@ static void gotIP_cb(void* self, esp_event_base_t event_base, int32_t event_id, 
 {
   if(lateInitCompleted == 0)
     xTaskCreate(lateInit, "late-init", LATE_INIT_TASK_STACK_SIZE, NULL, LATE_INIT_TASK_PRIO, NULL);
-  else
-    tmu_updateRTC();
-}
-
-static void lostIP_cb(void* self, esp_event_base_t event_base, int32_t event_id, void* event_data)
-{
-  tmu_updateRTC();
 }
 
 static void tick_loop( void * pvParameters )
@@ -131,6 +131,7 @@ static void tick_loop( void * pvParameters )
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     time(&now);
     localtime_r(&now, &lnow);
+    tmu_processRTC(&lnow);
     nvCron_tick(lnow.tm_hour, lnow.tm_min);
     //printf("time:%d:%d\n", lnow.tm_hour, lnow.tm_min);
     //printf(asctime(&lnow));
@@ -150,7 +151,6 @@ void app_main()
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &gotIP_cb, NULL));
-  ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, &lostIP_cb, NULL));
   
   lateInitCompleted = 0;
   trap_init();

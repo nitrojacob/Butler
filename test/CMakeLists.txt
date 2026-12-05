@@ -72,6 +72,42 @@ target_link_libraries(test_runner
     m
 )
 
+# Real TMU + DS1307 driver host tests (ESP8266 driver)
+add_executable(test_ds1307_esp8266
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/esp_stubs.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/clock_sim.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/ds1307_i2c_sim.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/freertos_mock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/actuator_mock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../chip_esp8266/ds1307.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/tmu.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unity/src/unity.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ds1307_update.c
+)
+target_compile_definitions(test_ds1307_esp8266 PRIVATE _GNU_SOURCE __ESP_FILE__=__BASE_FILE__)
+target_compile_options(test_ds1307_esp8266 PRIVATE -g -O0)
+target_link_libraries(test_ds1307_esp8266 m)
+
+# Real TMU + DS1307 driver host tests (ESP32 driver)
+add_executable(test_ds1307_esp32
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/esp_stubs.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/clock_sim.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/ds1307_i2c_sim.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/freertos_mock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/actuator_mock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../chip_esp32/ds1307.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/tmu.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unity/src/unity.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ds1307_update.c
+)
+target_include_directories(test_ds1307_esp32 BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/esp32_inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../chip_esp32
+)
+target_compile_definitions(test_ds1307_esp32 PRIVATE TEST_TARGET_ESP32 _GNU_SOURCE __ESP_FILE__=__BASE_FILE__)
+target_compile_options(test_ds1307_esp32 PRIVATE -g -O0)
+target_link_libraries(test_ds1307_esp32 m)
+
 # Note: Do not link the prebuilt ../build/*.a libraries here — they are built
 # for the target ISA and won't work for the host unit test runner. The
 # test suite provides mocks for platform functionality (see mocks/). Keep

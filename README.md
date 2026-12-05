@@ -3,17 +3,22 @@
 ![ESP32 Build](https://github.com/niyogilabs/Butler/workflows/ESP32_BUILD/badge.svg)
 ![ESP8266 Tests](https://github.com/niyogilabs/Butler/workflows/ESP8266_TESTS/badge.svg)
 
-An IoT device that adheres with my fail safe IoT architecture.
-ie. If internet fails, the system operates completely within local network
-If local network also fails, (eg. wifi jamming) the device tries best to continue operating
+Current IoT securty practices give devices full internet access through an IOT only VLAN. But these devices are not patched for vulnerabilities as frequently as most servers (or any linux machine) are patched. Most devices run some form fo RTOS with custom MQTT/TCP/IP stacks, which are not scrutinized that often for vulnerabilitites. So exposing these tiny devices directly to the internet is security vulnerability. Plus current devices have serious degradation of functionality if internet goes down.
 
-In the fully hardened case, devices should have no internet access. All access should be through a linux iothub.local machine.
-If power and local network both fails, and if a local rtc chip is not connected, then
-the device have no way of finding out current time and it fails.
+
+Butler is an IoT device that adheres with fail safe IoT architecture (consisting of multiple butler devices, an iothub):
+  * Full functionality of the device available if internet is available.
+  * A subset of the functionality available, if the internet fails, but a local hub is available in the LAN.
+  * Still limited functionality even if the hub/LAN also fails
+  * Power resuming after power fail, with network down: Device moves to correct state if time source available. (RTC/Local NTP server/NTP)
+
+In the fully hardened case, butler devices should have no internet access. They will connect to a vlan where a linux machine (named iothub) also listens. All internet access should be through this iothub machine (a raspberry pi with automatic updates enabled). The iothub acts as a firewall ensuring
+   * Upstream cloud connection is secure
+   * MQTT message formats and contents are screened
 
 Unless otherwise specified, we assume a linux ubuntu 24.04 development environment.
 
-## Features
+## Features of Butler
 * Stateful Execution - Traditional IOT devices have an event based behaviour. Events happen and the devices respond. If device misses the event due to power failure or internet failure, the device will be in the wrong state. Here we try to calculate the expected state at each instant and the calculated state is effected.
 * Cron based on NVS Flash - Cron schedules are persistent across power cycles.
 * Two modes of operation:
@@ -63,6 +68,9 @@ In the root folder of this repo, you can
     * A set of python tools for interaction through MQTT is in tools directory.  
     * [ButlerManager](https://github.com/nitrojacob/ButlerManager) Android app.  
     * A web-ui is avialable at [ButlerWeb](https://github.com/nitrojacob/ButlerWeb). But is not very current and hence not recommended  
+
+## Debug Builds
+configUSE_TRACE_FACILITY to dump stack utilization.
 
 ## Common Problems
 ### MQTT not connecting.

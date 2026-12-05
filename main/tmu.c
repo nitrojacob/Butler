@@ -3,11 +3,10 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
 #include <time.h>
 #include <string.h>
-
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <sys/time.h>
 #include <esp_log.h>
@@ -21,11 +20,7 @@
 
 
 #ifdef BOARD_CFG_USE_DS1307
-static struct s_rtcUpdateData{
-  time_t now;
-  struct tm lnow;
-  int day;
-} rtcInfo = {0};
+static volatile uint8_t rtcUpdatePending = 0;
 #endif /*BOARD_CFG_USE_DS1307*/
 
 #define TOKEN_GET "time/get"
@@ -37,6 +32,8 @@ stateProbe_probe get, set;
 
 static void tmu_get(const char* buffer, int length)
 {
+  (void)buffer;
+  (void)length;
   time_t now;
   struct tm lnow;
   char buf[32];
@@ -52,7 +49,7 @@ void tmu_set(const char* buffer, int length)
   struct tm new_time = {0};
   char buf[32];
 
-  if (length >= sizeof(buf)) {
+  if (length < 0 || (size_t)length >= sizeof(buf)) {
     ESP_LOGE(TAG, "Input time string is too long");
     return;
   }
@@ -63,50 +60,64 @@ void tmu_set(const char* buffer, int length)
     ESP_LOGE(TAG, "Failed to parse time string: %s", buf);
     return;
   }
-  
+
   /* Convert struct tm to time_t */
   time_t new_timestamp = mktime(&new_time);
   if (new_timestamp == (time_t)-1) {
     ESP_LOGE(TAG, "Failed to convert time to timestamp");
     return;
   }
-  
+
   /* Set system time */
   struct timeval tv;
   tv.tv_sec = new_timestamp;
   tv.tv_usec = 0;
-  
+
   if (settimeofday(&tv, NULL) != 0) {
     ESP_LOGE(TAG, "Failed to set system time");
-  } else {
-    ESP_LOGI(TAG, "System time successfully set to: %s", buf);
+    return;
   }
+
+  ESP_LOGI(TAG, "System time successfully set to: %s", buf);
   tmu_updateRTC();
 }
 
-#ifdef BOARD_CFG_USE_DS1307
-static void update_ds1307_task(void * noArg)
-{
-  time(&(rtcInfo.now));
-  localtime_r(&(rtcInfo.now), &(rtcInfo.lnow));
-  if(rtcInfo.lnow.tm_mday != rtcInfo.day){  /*Update time once in a day*/
-    ds1307_set_time(&(rtcInfo.lnow));
-    rtcInfo.day = rtcInfo.lnow.tm_mday;
-    ESP_LOGI(TAG, "DS1307 updated at %s", asctime(&(rtcInfo.lnow)));
-  }
-  vTaskDelete(NULL);
-}
-#endif /*BOARD_CFG_USE_DS1307*/
-
 void tmuRemote_init(void)
 {
-  
+
 }
 
 void tmu_updateRTC(void)
 {
 #ifdef BOARD_CFG_USE_DS1307
-  xTaskCreate(update_ds1307_task, "ds1307", DS1307_TASK_STACK_SIZE, NULL, DS1307_TASK_PRIO, NULL);
+  rtcUpdatePending = 1;
+#endif /*BOARD_CFG_USE_DS1307*/
+}
+
+void tmu_processRTC(const struct tm *lnow)
+{
+#ifdef BOARD_CFG_USE_DS1307
+  if (!rtcUpdatePending || lnow == NULL) {
+    return;
+  }
+  if (lnow->tm_year < 100) {
+    rtcUpdatePending = 0;
+    return;
+  }
+
+  rtcUpdatePending = 0;
+  struct tm tm_copy = *lnow;
+  esp_err_t ret = ds1307_set_time(&tm_copy);
+  if (ret == ESP_OK) {
+    ESP_LOGI(TAG, "DS1307 updated: %04d-%02d-%02d %02d:%02d:%02d",
+             lnow->tm_year + 1900, lnow->tm_mon + 1, lnow->tm_mday,
+             lnow->tm_hour, lnow->tm_min, lnow->tm_sec);
+  } else if (ret != ESP_ERR_NOT_FOUND) {
+    rtcUpdatePending = 1;
+    ESP_LOGW(TAG, "DS1307 update failed (%d); will retry", ret);
+  }
+#else
+  (void)lnow;
 #endif /*BOARD_CFG_USE_DS1307*/
 }
 
@@ -116,19 +127,26 @@ void tmu_init(void)
   tzset();
 
 #ifdef BOARD_CFG_USE_DS1307
+  struct tm rtc_tm = {0};
+  rtcUpdatePending = 0;
   ds1307_init();
-  if(ds1307_get_time(&(rtcInfo.lnow)) == ESP_OK)
-  {
-    ESP_LOGW(TAG, "DS1307 time:%s", asctime(&(rtcInfo.lnow)));
-    rtcInfo.now = mktime(&(rtcInfo.lnow));
-    struct timeval timeval;
-    timeval.tv_sec = rtcInfo.now;
-    timeval.tv_usec = 0;
-    settimeofday(&timeval, NULL);
-  }
-  else
+  esp_err_t err = ds1307_get_time(&rtc_tm);
+  if (err == ESP_OK) {
+    time_t rtc_ts = mktime(&rtc_tm);
+    if (rtc_ts != (time_t)-1) {
+      struct timeval timeval;
+      timeval.tv_sec = rtc_ts;
+      timeval.tv_usec = 0;
+      settimeofday(&timeval, NULL);
+      ESP_LOGW(TAG, "DS1307 time: %04d-%02d-%02d %02d:%02d:%02d",
+               rtc_tm.tm_year + 1900, rtc_tm.tm_mon + 1, rtc_tm.tm_mday,
+               rtc_tm.tm_hour, rtc_tm.tm_min, rtc_tm.tm_sec);
+    }
+  } else if (err == ESP_ERR_NOT_FOUND) {
     ESP_LOGW(TAG, "DS1307 not found");
-  rtcInfo.day = -1;
+  } else {
+    ESP_LOGW(TAG, "DS1307 time invalid/halted");
+  }
 #endif /*BOARD_CFG_USE_DS1307*/
   stateProbe_register(&get, TOKEN_GET, tmu_get);
   stateProbe_register(&set, TOKEN_SET, tmu_set);
