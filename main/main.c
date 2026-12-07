@@ -100,7 +100,6 @@ static void lateInit(void * pvParameters)
   heartBeat_reconfigure(&heartBeat, BOARD_CFG_HB_OFF_TIME, gState+1);*/
   stateProbe_late_init();
   fota_init();
-  version_init();
   trap_late_init();
   nvCronRemote_init();
   tmuRemote_init();
@@ -133,6 +132,7 @@ static void tick_loop( void * pvParameters )
     localtime_r(&now, &lnow);
     tmu_processRTC(&lnow);
     nvCron_tick(lnow.tm_hour, lnow.tm_min);
+    stateProbe_pollUart();
     //printf("time:%d:%d\n", lnow.tm_hour, lnow.tm_min);
     //printf(asctime(&lnow));
   }
@@ -144,6 +144,7 @@ void app_main()
   stateProbe_init(device_uname, sizeof(device_uname)-1);
   sysStat_init();
   tmu_init();
+  version_init();
 
   ESP_LOGI(TAG, "app_main started...");
   esp_reset_reason_t reset_reason = esp_reset_reason();

@@ -10,10 +10,12 @@
 #include <freertos/task.h>
 #include <freertos/event_groups.h>
 #include <esp_log.h>
+#include <driver/uart.h>
 #include <mqtt_client.h>
 #include "board_cfg.h"
 #include "stateProbe.h"
 #include <stdio.h>
+#include <string.h>
 
 #ifndef PROBE_STACK_SIZE_MAX
   #define PROBE_STACK_SIZE_MAX 0xA0
@@ -29,6 +31,10 @@
 #define MQTT_TOPIC_LEN_MAX 54
 
 #define PROBE_PROV_DATA_MAX_LEN 256
+#define PROBE_UART_PORT         UART_NUM_0
+#define PROBE_UART_RX_BUF_SIZE  256
+#define PROBE_UART_LINE_MAX     128
+
 typedef struct {
   char * topic;
   uint16_t out_len;
@@ -50,6 +56,159 @@ static char* mqtt_name;
 static uint8_t len_mqtt_name;
 static char initDone = 0;
 static s_stateProbe_prov_out_context provContext = {0};
+
+static uint8_t uartReady = 0;
+static uint8_t uartActive = 0;
+static uint8_t uartWrote = 0;
+static char uartLineBuf[PROBE_UART_LINE_MAX];
+static uint16_t uartLineLen = 0;
+static uint8_t uartLineOverflow = 0;
+
+static void stateProbe_uartWriteStr(const char *s, int len)
+{
+  if (uartReady && s != NULL && len > 0)
+  {
+    uart_write_bytes(PROBE_UART_PORT, s, (size_t)len);
+  }
+}
+
+static void stateProbe_uartWriteProbeData(const char *symbol, const char *buf, int len)
+{
+  char hdr[64];
+  int hdrLen = snprintf(hdr, sizeof(hdr), "[%s] ", symbol);
+  if (hdrLen > 0)
+    stateProbe_uartWriteStr(hdr, hdrLen < (int)sizeof(hdr) ? hdrLen : (int)sizeof(hdr) - 1);
+
+  if (buf == NULL || len <= 0)
+  {
+    stateProbe_uartWriteStr("\r\n", 2);
+    return;
+  }
+
+  int isText = 1;
+  for (int i = 0; i < len; i++)
+  {
+    unsigned char c = (unsigned char)buf[i];
+    if (!((c >= 0x20 && c <= 0x7E) || c == '\r' || c == '\n' || c == '\t'))
+    {
+      isText = 0;
+      break;
+    }
+  }
+
+  if (isText)
+  {
+    stateProbe_uartWriteStr(buf, len);
+    if (buf[len - 1] != '\n')
+      stateProbe_uartWriteStr("\r\n", 2);
+  }
+  else
+  {
+    char num[4];
+    for (int i = 0; i < len; i++)
+    {
+      int n = snprintf(num, sizeof(num), "%d ", (unsigned char)buf[i]);
+      if (n > 0)
+        stateProbe_uartWriteStr(num, n);
+    }
+    stateProbe_uartWriteStr("\r\n", 2);
+  }
+}
+
+static void stateProbe_dispatchTopic(const char *topic, int topic_len, char *data, int data_len)
+{
+  stateProbe_probe *pCurrent = probeList;
+  if (topic == NULL || mqtt_name == NULL)
+    return;
+  if (topic_len <= (int)len_mqtt_name + 1)
+    return;
+  if (strncmp(topic, mqtt_name, len_mqtt_name) != 0 || topic[len_mqtt_name] != '/')
+    return;
+
+  while (pCurrent != NULL)
+  {
+    size_t symLen = strlen(pCurrent->probeSymbol);
+    if (topic_len >= (int)(len_mqtt_name + 1 + symLen) &&
+        strncmp(&topic[len_mqtt_name + 1], pCurrent->probeSymbol, symLen) == 0)
+    {
+      pCurrent->pProbeFn(data, data_len);
+    }
+    pCurrent = pCurrent->pNext;
+  }
+}
+
+static void stateProbe_dispatchUartLine(char *line)
+{
+  char *cmd = line;
+  while (*cmd == ' ' || *cmd == '\t')
+    cmd++;
+  if (*cmd == '\0')
+    return;
+
+  char *payload = cmd;
+  while (*payload != '\0' && *payload != ' ' && *payload != '\t')
+    payload++;
+
+  int payloadLen = 0;
+  if (*payload != '\0')
+  {
+    *payload++ = '\0';
+    while (*payload == ' ' || *payload == '\t')
+      payload++;
+    payloadLen = (int)strlen(payload);
+  }
+
+  stateProbe_probe *pCurrent = probeList;
+  while (pCurrent != NULL)
+  {
+    if (strcmp(cmd, pCurrent->probeSymbol) == 0)
+    {
+      uartActive = 1;
+      uartWrote = 0;
+      pCurrent->pProbeFn(payload, payloadLen);
+      uartActive = 0;
+      if (!uartWrote)
+      {
+        char ack[64];
+        int n = snprintf(ack, sizeof(ack), "[%s] OK\r\n", pCurrent->probeSymbol);
+        if (n > 0)
+          stateProbe_uartWriteStr(ack, n < (int)sizeof(ack) ? n : (int)sizeof(ack) - 1);
+      }
+      return;
+    }
+    pCurrent = pCurrent->pNext;
+  }
+
+  char msg[80];
+  int n = snprintf(msg, sizeof(msg), "[stateProbe] Unknown probe '%s'. Registered:", cmd);
+  if (n > 0)
+    stateProbe_uartWriteStr(msg, n < (int)sizeof(msg) ? n : (int)sizeof(msg) - 1);
+  for (pCurrent = probeList; pCurrent != NULL; pCurrent = pCurrent->pNext)
+  {
+    stateProbe_uartWriteStr(" ", 1);
+    stateProbe_uartWriteStr(pCurrent->probeSymbol, (int)strlen(pCurrent->probeSymbol));
+  }
+  stateProbe_uartWriteStr("\r\n", 2);
+}
+
+static void stateProbe_uartInit(void)
+{
+  if (!uart_is_driver_installed(PROBE_UART_PORT))
+  {
+    esp_err_t err = uart_driver_install(PROBE_UART_PORT, PROBE_UART_RX_BUF_SIZE, 0, 0, NULL, 0);
+    if (err != ESP_OK)
+    {
+      ESP_LOGE(TAG, "UART driver install failed: %d", err);
+      uartReady = 0;
+      return;
+    }
+  }
+  uartReady = 1;
+  uartActive = 0;
+  uartWrote = 0;
+  uartLineLen = 0;
+  uartLineOverflow = 0;
+}
 
 static void stateProbe_subscribePending(esp_mqtt_client_handle_t client)
 {
@@ -114,25 +273,22 @@ static void mqtt_cb(void* self, esp_event_base_t event_base, int32_t event_id, v
 static void stateProbe_probeCb(void* self, esp_event_base_t event_base, int32_t event_id, void* event_data)
 {
   context = (esp_mqtt_event_handle_t)event_data;
-  stateProbe_probe *pCurrent;
-  
-  pCurrent = probeList;
-  if(strncmp(context->topic, mqtt_name, len_mqtt_name) == 0)    /*Compare the device name*/
+  if (context != NULL)
   {
-    while(pCurrent != NULL)
-    {
-      if(strncmp(&(context->topic[len_mqtt_name + 1]), pCurrent->probeSymbol, strlen(pCurrent->probeSymbol)) == 0)    /*compare the subtopic*/
-        pCurrent->pProbeFn(context->data, context->data_len);
-      pCurrent = pCurrent->pNext;
-    }
+    stateProbe_dispatchTopic(context->topic, context->topic_len, context->data, context->data_len);
   }
   context = NULL;
 }
+
 void stateProbe_init(const char* device_uname, uint8_t uname_len)
 {
   mqtt_name = (char*)device_uname;
   len_mqtt_name = uname_len;
+  initDone = 0;
+  context = NULL;
+  provContext.topic = NULL;
   ESP_LOGI(TAG, "MQTT NAME=%s", mqtt_name);
+  stateProbe_uartInit();
 }
 
 void stateProbe_late_init(void)
@@ -187,11 +343,11 @@ void stateProbe_register(stateProbe_probe* pProbe, const char* probeSymbol, prob
 
 void stateProbe_write(stateProbe_probe* probe, char* buf, int len)
 {
-  if (initDone){
+  if (initDone && context != NULL){
     char topic[MQTT_TOPIC_LEN_MAX+4];
-    esp_mqtt_client_handle_t client = context->client;
-    snprintf(topic, MQTT_TOPIC_LEN_MAX+4, "%s/%sData", mqtt_name, probe->probeSymbol);
-    esp_mqtt_client_publish(client, topic, buf, len, 0, 0);
+    esp_mqtt_client_handle_t mqttClient = context->client;
+    snprintf(topic, sizeof(topic), "%s/%sData", mqtt_name, probe->probeSymbol);
+    esp_mqtt_client_publish(mqttClient, topic, buf, len, 0, 0);
   }
   /* If this call has come from within the nesting of stateProbe_prov_handler, provContext-> topic
   will be non null */
@@ -202,6 +358,11 @@ void stateProbe_write(stateProbe_probe* probe, char* buf, int len)
       provContext.out_len = PROBE_PROV_DATA_MAX_LEN;
     memcpy(provContext.outdata, buf, provContext.out_len);
   }
+  if (uartActive)
+  {
+    uartWrote = 1;
+    stateProbe_uartWriteProbeData(probe->probeSymbol, buf, len);
+  }
 }
 
 void stateProbe_log(char* log)
@@ -209,7 +370,7 @@ void stateProbe_log(char* log)
   char topic[MQTT_TOPIC_LEN_MAX];
   if(initDone){
     /* Initialization done client variable has valid content*/
-    snprintf(topic, MQTT_TOPIC_LEN_MAX+4, "%s/log", mqtt_name);
+    snprintf(topic, sizeof(topic), "%s/log", mqtt_name);
     esp_mqtt_client_publish(client, topic, log, strlen(log), 0, 0);
   }
 }
@@ -219,10 +380,9 @@ void stateProbe_log(char* log)
 esp_err_t stateProbe_prov_handler(uint32_t session_id, const uint8_t *inbuf, ssize_t inlen,
                                        uint8_t **outbuf, ssize_t *outlen, void *priv_data)
 {
-  s_stateProbe_prov_context* context = (s_stateProbe_prov_context*)inbuf;
-  stateProbe_probe *pCurrent;
+  s_stateProbe_prov_context* provReq = (s_stateProbe_prov_context*)inbuf;
 
-  ESP_LOGI(TAG, "sProbe provisioning handler called with topic: %s, data_len: %d", context->topic, context->data_len);
+  ESP_LOGI(TAG, "sProbe provisioning handler called with topic: %s, data_len: %d", provReq->topic, provReq->data_len);
     
   // Check if we have enough data for the fixed structure
   if (inlen < sizeof(char) * MQTT_TOPIC_LEN_MAX + sizeof(uint16_t)+ sizeof(char)) {
@@ -230,22 +390,10 @@ esp_err_t stateProbe_prov_handler(uint32_t session_id, const uint8_t *inbuf, ssi
     return ESP_FAIL;
   }
   
-  provContext.topic = context->topic;
+  provContext.topic = provReq->topic;
   provContext.out_len = 0;
 
-  pCurrent = probeList;
-  if(strncmp(context->topic, mqtt_name, len_mqtt_name) == 0)    /*Compare the device name*/
-  {
-    while(pCurrent != NULL)
-    {
-      if(strncmp(&(context->topic[len_mqtt_name+1]), pCurrent->probeSymbol, strlen(pCurrent->probeSymbol)) == 0)    /*compare the subtopic*/
-      {
-        pCurrent->pProbeFn(context->data, context->data_len);
-      }
-      pCurrent = pCurrent->pNext;
-    }
-  }
-  context = NULL;
+  stateProbe_dispatchTopic(provReq->topic, (int)strnlen(provReq->topic, MQTT_TOPIC_LEN_MAX), provReq->data, provReq->data_len);
   
   // Return success
   ESP_LOGI(TAG, "sProbe handler writing %d data", provContext.out_len);
@@ -253,4 +401,47 @@ esp_err_t stateProbe_prov_handler(uint32_t session_id, const uint8_t *inbuf, ssi
   *outbuf = (uint8_t*)provContext.outdata;
   provContext.topic = NULL;
   return ESP_OK;
+}
+
+void stateProbe_pollUart(void)
+{
+  if (!uartReady)
+    return;
+
+  uint8_t chunk[32];
+  int n;
+  while ((n = uart_read_bytes(PROBE_UART_PORT, chunk, sizeof(chunk), 0)) > 0)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      char c = (char)chunk[i];
+      if (c == '\r' || c == '\n')
+      {
+        if (uartLineOverflow)
+        {
+          static const char ovfMsg[] = "[stateProbe] line too long\r\n";
+          stateProbe_uartWriteStr(ovfMsg, (int)(sizeof(ovfMsg) - 1));
+        }
+        else if (uartLineLen > 0)
+        {
+          uartLineBuf[uartLineLen] = '\0';
+          stateProbe_dispatchUartLine(uartLineBuf);
+        }
+        uartLineLen = 0;
+        uartLineOverflow = 0;
+      }
+      else if (c == '\b' || c == 0x7F)
+      {
+        if (!uartLineOverflow && uartLineLen > 0)
+          uartLineLen--;
+      }
+      else if (!uartLineOverflow)
+      {
+        if (uartLineLen < PROBE_UART_LINE_MAX - 1)
+          uartLineBuf[uartLineLen++] = c;
+        else
+          uartLineOverflow = 1;
+      }
+    }
+  }
 }

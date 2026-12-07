@@ -84,3 +84,4 @@ test/unity
 test/test_runner
 test/test_ds1307_esp32
 test/test_ds1307_esp8266
+test/test_stateProbe

@@ -70,7 +70,22 @@ In the root folder of this repo, you can
     * A web-ui is avialable at [ButlerWeb](https://github.com/nitrojacob/ButlerWeb). But is not very current and hence not recommended  
 
 ## Debug Builds
-configUSE_TRACE_FACILITY to dump stack utilization.
+configUSE_TRACE_FACILITY (make menuconfig > Component config > FreeRTOS > Enable FreeRTOS trace facility) to dump stack utilization. Then the stack usage can be queries using the sysStat mqtt/provisioning/stateprobe endpoint.
+
+## stateProbe Commands (endpoints)
+Every stateProbe command is available over
+1. Provisioning Interface
+2. MQTT Interface
+3. Serial Debug console (invoked through `make monitor`/`idf.py monitor`. Just type the command and press enter. No visual feedback when typing)
+Available commands:
+  * time/get - Read system time (ANSI C [asctime] time string. Like: `Mon Dec  7 18:51:43 2026`)
+  * time/set - Set system time (and RTC if connected)
+  * sysStat - Read thread stack statistics
+  * plogRd - Read persistent Log circular buffer entries
+  * version - Read the software version
+  * cfgReset - Reset the NVS configuration (MQTT broker, NTP Server, OTA Host etc.)
+  * nvCron/rd - Read all cron entries (Binary data automatically converted to integer)
+  * nvCron/wr - Write all cron entries (Binary data: So not possible over UART)
 
 ## Common Problems
 ### MQTT not connecting.

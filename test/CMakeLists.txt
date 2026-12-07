@@ -108,6 +108,20 @@ target_compile_definitions(test_ds1307_esp32 PRIVATE TEST_TARGET_ESP32 _GNU_SOUR
 target_compile_options(test_ds1307_esp32 PRIVATE -g -O0)
 target_link_libraries(test_ds1307_esp32 m)
 
+# Real stateProbe UART + MQTT + Prov host tests
+add_executable(test_stateProbe
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/stateProbe_mock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/stateProbe.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unity/src/unity.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_stateProbe_uart.c
+)
+target_include_directories(test_stateProbe BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/stateProbe_inc
+)
+target_compile_definitions(test_stateProbe PRIVATE __ESP_FILE__=__BASE_FILE__)
+target_compile_options(test_stateProbe PRIVATE -g -O0)
+target_link_libraries(test_stateProbe m)
+
 # Note: Do not link the prebuilt ../build/*.a libraries here — they are built
 # for the target ISA and won't work for the host unit test runner. The
 # test suite provides mocks for platform functionality (see mocks/). Keep

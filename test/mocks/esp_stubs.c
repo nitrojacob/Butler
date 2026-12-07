@@ -70,3 +70,4 @@ void stateProbe_init(const char* device_uname, unsigned char len_device_uname) {
 void stateProbe_startTask(void) {}
 void stateProbe_late_init(void) {}
 void stateProbe_log(char* log) { (void)log; }
+void stateProbe_pollUart(void) {}

@@ -70,4 +70,8 @@ esp_err_t stateProbe_prov_handler(uint32_t session_id, const uint8_t *inbuf, ssi
 
 void stateProbe_late_init(void);
 
+/**@brief Poll UART0 non-blockingly for incoming state-probe commands.
+ */
+void stateProbe_pollUart(void);
+
 #endif /*__STATEPROBE_H__*/
