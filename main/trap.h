@@ -8,11 +8,6 @@
  */
 void trap_init(void);
 
-/**
- * @brief Initialize trap module after stateProbe init
- */
-void trap_late_init(void);
-
 /*
  * Butlers logging helper
  * Usage: BUTLER_LOG("Hello %s", name);

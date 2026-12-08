@@ -47,25 +47,30 @@ static void compute_device_uname(void)
 /**
  * @brief Convert reset reason to string for logging
  */
-static const char* reset_reason_to_string(esp_reset_reason_t reason)
+static const char* get_reset_reason_string(void)
 {
-    switch (reason) {
-        case ESP_RST_UNKNOWN:    return "Unknown";
-        case ESP_RST_POWERON:    return "Power-on";
-        case ESP_RST_EXT:        return "External";
-        case ESP_RST_SW:         return "Software";
-        case ESP_RST_PANIC:      return "Panic";
-        case ESP_RST_INT_WDT:    return "Interrupt Watchdog";
-        case ESP_RST_TASK_WDT:   return "Task Watchdog";
-        case ESP_RST_WDT:        return "Watchdog";
-        case ESP_RST_DEEPSLEEP:  return "Deep Sleep";
-        case ESP_RST_BROWNOUT:   return "Brownout";
-        case ESP_RST_SDIO:       return "SDIO";
+  static const char * const reasons[] = {
+    [ESP_RST_UNKNOWN]   = "UNK",   /* Unknown */
+    [ESP_RST_POWERON]   = "PWR",   /* Power-on */
+    [ESP_RST_EXT]       = "EXT",   /* External */
+    [ESP_RST_SW]        = "SW",    /* Software */
+    [ESP_RST_PANIC]     = "PANIC", /* Panic */
+    [ESP_RST_INT_WDT]   = "IWDT",  /* Interrupt Watchdog */
+    [ESP_RST_TASK_WDT]  = "TWDT",  /* Task Watchdog */
+    [ESP_RST_WDT]       = "WDT",   /* Watchdog */
+    [ESP_RST_DEEPSLEEP] = "DSLP",  /* Deep Sleep */
+    [ESP_RST_BROWNOUT]  = "BRN",   /* Brownout */
+    [ESP_RST_SDIO]      = "SDIO",  /* SDIO */
 #ifdef CONFIG_IDF_TARGET_ESP8266
-        case ESP_RST_FAST_SW:    return "Fast Software";
+    [ESP_RST_FAST_SW]   = "FSW",   /* Fast Software */
 #endif
-        default:                 return "Unknown";
-    }
+  };
+
+  unsigned int reason = (unsigned int)esp_reset_reason();
+  if (reason < (sizeof(reasons) / sizeof(reasons[0])) && reasons[reason] != NULL) {
+    return reasons[reason];
+  }
+  return reasons[ESP_RST_UNKNOWN];
 }
 
 static void sntp_sync_cb(struct timeval *tv)
@@ -76,8 +81,6 @@ static void sntp_sync_cb(struct timeval *tv)
 
 static void lateInit(void * pvParameters)
 {
-  /*time_t now;
-  struct tm lnow;*/
   ESP_LOGI(TAG, "Resuming communication late init...");
   lateInitCompleted = 1;
 
@@ -86,25 +89,11 @@ static void lateInit(void * pvParameters)
 
   sntp_setoperatingmode(SNTP_OPMODE_POLL);
   sntp_setservername(0, ntpServer);
-  sntp_set_time_sync_notification_cb(sntp_sync_cb);
+  sntp_set_time_sync_notification_cb(sntp_sync_cb); /* Update RTC when called back */
   sntp_init();
 
-  /*do{
-    vTaskDelay(6000/portTICK_PERIOD_MS);
-    time(&now);
-    localtime_r(&now, &lnow);
-    printf("%d\n", lnow.tm_year);
-  }while(lnow.tm_year == 70);
-
-  gState &= 0x3;
-  heartBeat_reconfigure(&heartBeat, BOARD_CFG_HB_OFF_TIME, gState+1);*/
   stateProbe_late_init();
   fota_init();
-  trap_late_init();
-  nvCronRemote_init();
-  tmuRemote_init();
-
-  BUTLER_LOG("%s: Initialised", TAG);
 
   /*Kill*/
   vTaskDelete(NULL);
@@ -113,8 +102,10 @@ static void lateInit(void * pvParameters)
 
 static void gotIP_cb(void* self, esp_event_base_t event_base, int32_t event_id, void* event_data)
 {
-  if(lateInitCompleted == 0)
+  if(lateInitCompleted == 0){
     xTaskCreate(lateInit, "late-init", LATE_INIT_TASK_STACK_SIZE, NULL, LATE_INIT_TASK_PRIO, NULL);
+  }
+  esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &gotIP_cb); /*Don't check return. No functional problem even if not deregistered*/
 }
 
 static void tick_loop( void * pvParameters )
@@ -142,16 +133,16 @@ void app_main()
 {
   compute_device_uname();
   stateProbe_init(device_uname, sizeof(device_uname)-1);
-  sysStat_init();
-  tmu_init();
   version_init();
+  sysStat_init();
+  int rtc_present = tmu_init();
 
-  ESP_LOGI(TAG, "app_main started...");
-  esp_reset_reason_t reset_reason = esp_reset_reason();
-  ESP_LOGI(TAG, "Reset reason: %s", reset_reason_to_string(reset_reason));
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &gotIP_cb, NULL));
+
+  nvLogRing_init();
+  BUTLER_LOG("BOOT! Reason: %s, RTC: %d", get_reset_reason_string(), rtc_present);
   
   lateInitCompleted = 0;
   trap_init();

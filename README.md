@@ -86,6 +86,7 @@ Available commands:
   * cfgReset - Reset the NVS configuration (MQTT broker, NTP Server, OTA Host etc.)
   * nvCron/rd - Read all cron entries (Binary data automatically converted to integer)
   * nvCron/wr - Write all cron entries (Binary data: So not possible over UART)
+  * butler/upgrade - Start FOTA upgrade. (After Late Init only. Device should be connected to network and FOTA host must be up.)
 
 ## Common Problems
 ### MQTT not connecting.

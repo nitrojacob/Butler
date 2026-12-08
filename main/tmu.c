@@ -82,11 +82,6 @@ void tmu_set(const char* buffer, int length)
   tmu_updateRTC();
 }
 
-void tmuRemote_init(void)
-{
-
-}
-
 void tmu_updateRTC(void)
 {
 #ifdef BOARD_CFG_USE_DS1307
@@ -121,8 +116,9 @@ void tmu_processRTC(const struct tm *lnow)
 #endif /*BOARD_CFG_USE_DS1307*/
 }
 
-void tmu_init(void)
+int tmu_init(void)
 {
+  int ret = 0;
   setenv("TZ", "UTC-05:30", 1);
   tzset();
 
@@ -142,12 +138,16 @@ void tmu_init(void)
                rtc_tm.tm_year + 1900, rtc_tm.tm_mon + 1, rtc_tm.tm_mday,
                rtc_tm.tm_hour, rtc_tm.tm_min, rtc_tm.tm_sec);
     }
+    ret = 1;
   } else if (err == ESP_ERR_NOT_FOUND) {
     ESP_LOGW(TAG, "DS1307 not found");
+    ret = 0;
   } else {
     ESP_LOGW(TAG, "DS1307 time invalid/halted");
+    ret = 1;
   }
 #endif /*BOARD_CFG_USE_DS1307*/
   stateProbe_register(&get, TOKEN_GET, tmu_get);
   stateProbe_register(&set, TOKEN_SET, tmu_set);
+  return ret;
 }

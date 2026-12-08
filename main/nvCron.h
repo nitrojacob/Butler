@@ -35,6 +35,4 @@ int nvCron_readMultipleEntry(char* buffer, int length);
  */
 void nvCron_writeMultipleEntry(const char* buffer, int length);
 
-void nvCronRemote_init(void);
-
 #endif /*__NVCRON_H__*/

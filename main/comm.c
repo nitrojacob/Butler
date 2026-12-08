@@ -114,12 +114,12 @@ static void ip_cb(void* self, esp_event_base_t event_base, int32_t event_id, voi
 {
     if(event_id == IP_EVENT_STA_GOT_IP)
     {
-        ESP_LOGI(TAG, "IP_EVENT_STA_GOT_IP");
+        ESP_LOGD(TAG, "IP_EVENT_STA_GOT_IP");
         gState &= 0xfe;
     }
     else if(event_id == IP_EVENT_STA_LOST_IP)
     {
-        ESP_LOGI(TAG, "IP_EVENT_STA_LOST_IP");
+        ESP_LOGD(TAG, "IP_EVENT_STA_LOST_IP");
         gState |=0x01;
     }
     heartBeat_reconfigure(&heartBeat, BOARD_CFG_HB_OFF_TIME, gState+1);
@@ -133,7 +133,6 @@ static void wifiTimerCb(TimerHandle_t unused)
 
 static void wifi_cb(void* self, esp_event_base_t event_base, int32_t event_id, void* event_data)
 {
-    ESP_LOGI(TAG, "wifi_cb:%d", event_id);
     if(event_id == WIFI_EVENT_STA_START){
         ESP_ERROR_CHECK(esp_wifi_connect());
     }else if(event_id == WIFI_EVENT_STA_DISCONNECTED){
@@ -163,7 +162,6 @@ static void commPreInit(void * pvParameters)
     ESP_ERROR_CHECK(nvs_flash_erase());
     ESP_ERROR_CHECK(nvs_flash_init());
 #endif /*CONFIG_RESET_PROVISIONED*/
-    nvLogRing_init();
     tcpip_adapter_init();
     tcpip_adapter_set_hostname(TCPIP_ADAPTER_IF_STA, device_uname);
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();

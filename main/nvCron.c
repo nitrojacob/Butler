@@ -209,11 +209,6 @@ static void cronEntryRead_cb(const char* buffer, int length)
   length = nvCron_readMultipleEntry(rdBuf, rdBufLen);
   stateProbe_write(&cronProbeRd, rdBuf, length);
 }
-
-void nvCronRemote_init(void)
-{
-
-}
 #endif /*ENABLE_NVCRON_REMOTE*/
 
 void nvCron_init(U8 hour, U8 minute)
